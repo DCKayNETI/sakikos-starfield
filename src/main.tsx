@@ -119,7 +119,7 @@ function LiveSandbox(events: SandboxEvents) {
 
 function App() {
   const location = useLocation()
-  const home = location.pathname === '/'
+  const home = location.pathname === '/' || location.pathname === '/map'
   const [light, setLight] = useState(() => document.documentElement.dataset.theme === 'light')
   const [palette, setPalette] = useState(false)
   const [menu, setMenu] = useState(false)
@@ -164,6 +164,8 @@ function App() {
     else audio.current.pause()
   }
 
+  const sandbox = <LiveSandbox onInspect={(character, routine) => setInspected({ character, routine })}
+    onMenu={() => setMenu(true)} onSearch={onSearch} audioPlaying={audioPlaying} onAudio={onAudio} />
   return <div className={`application ${home ? 'application-home' : ''}`}>
     {!home && <><a href="#main" className="skip-link" onClick={event => {
       event.preventDefault()
@@ -174,8 +176,8 @@ function App() {
     <RouteScroll />
     <Suspense fallback={<div className="loading-scene" role="status">✦ 正在校准星轨…</div>}>
       <Routes>
-        <Route path="/" element={<LiveSandbox onInspect={(character, routine) => setInspected({ character, routine })}
-          onMenu={() => setMenu(true)} onSearch={onSearch} audioPlaying={audioPlaying} onAudio={onAudio} />} />
+        <Route path="/" element={sandbox} />
+        <Route path="/map" element={sandbox} />
         <Route path="/atlas" element={<Atlas />} />
         <Route path="/导览" element={<Atlas />} />
         <Route path="/world" element={<Editorial kind="world" />} />

@@ -1,4 +1,5 @@
 import { copyFile } from 'node:fs/promises'
+import { readdirSync } from 'node:fs'
 import { resolve } from 'node:path'
 import react from '@vitejs/plugin-react'
 import { defineConfig, loadEnv } from 'vite'
@@ -8,6 +9,10 @@ export default defineConfig(({ mode }) => {
   const base = '/' + (env.VITE_BASE_PATH || '').split('/').filter(Boolean).join('/')
   return {
     base: base === '/' ? '/' : base + '/',
+    define: {
+      __CHIBI_ACTION_ASSETS__: JSON.stringify(readdirSync(resolve('public/assets/chibi'))
+        .filter(name => /-(walk|sleep|action)\.png$/.test(name))),
+    },
     plugins: [
       react(),
       {

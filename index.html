@@ -22,8 +22,9 @@
       const isEntry = !deep || deep === 'index.html' || deep === '404.html'
       const query = new URLSearchParams(location.search)
       if (!location.hash.startsWith('#/') && (deep === 'map' || deep === 'map/' || (isEntry && query.get('view') === 'map'))) {
-        query.set('view', 'map')
-        history.replaceState(history.state, '', base + '#/?' + query)
+        query.delete('view')
+        const search = query.size ? '?' + query : ''
+        history.replaceState(history.state, '', base + '#/map' + search)
       } else if (!isEntry || (path !== base && !path.startsWith(base))) {
         history.replaceState(history.state, '', base + (location.hash.startsWith('#/') ? location.hash : '#/' + deep + location.search))
       }

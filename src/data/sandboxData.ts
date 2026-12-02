@@ -468,19 +468,19 @@ export const RAIL_ROUTES = {
     stationPoints: [[260, 520], [480, 480], [760, 420], [1020, 340]],
     label: '🚋 都電荒川線', nightLabel: '🚋 都電·終電後',
     cycleSeconds: 54, phaseSeconds: 0, reverse: false, tram: true,
-    track: { width: 3.8, color: 'rgba(255, 140, 178, 0.72)', glow: 'rgba(255, 140, 178, 0.18)', accent: '#ff8cb2' },
-    stripe: '#ff7aa8', window: '#ffe082', nightWindow: 'rgba(255, 218, 165, 0.32)',
-    cars: [{ offset: 0, length: 20, width: 8.8, cornerRadius: 3.6, bodyColor: '#fff5f8' }],
+    track: { width: 5, color: '#eda583', glow: '#ff8cba42', accent: '#ffd09a' },
+    stripe: '#dd809c', window: '#ffe4ac', nightWindow: '#d3a778',
+    cars: [{ offset: 0, length: 30, width: 12, cornerRadius: 4, bodyColor: '#402333' }],
   },
   jrYamanote: {
-    stationPoints: [[600, 680], [820, 530], [1060, 390], [1200, 200]],
+    stationPoints: [[600, 680], [820, 530], [1060, 390], [1200, 200], [980, 155], [680, 167], [425, 270], [365, 455], [410, 635], [600, 680]],
     label: '🚆 JR山手線', nightLabel: '🚆 JR線·終電後',
     cycleSeconds: 44, phaseSeconds: 11, reverse: true, tram: false,
-    track: { width: 4.5, color: 'rgba(91, 155, 213, 0.72)', glow: 'rgba(91, 155, 213, 0.18)', accent: '#5b9bd5' },
-    stripe: '#38bdf8', window: '#fef08a', nightWindow: 'rgba(186, 230, 253, 0.30)',
+    track: { width: 6.4, color: '#7fdfb0', glow: '#64e8ad42', accent: '#ffe5a4' },
+    stripe: '#7fdfb0', window: '#fff0b5', nightWindow: '#afbc94',
     cars: [
-      { offset: 0, length: 18.5, width: 8.2, cornerRadius: 2.6, bodyColor: '#f1f5f9' },
-      { offset: 0.046, length: 17.5, width: 8.2, cornerRadius: 2.4, bodyColor: '#e2e8f0' },
+      { offset: 0, length: 29, width: 12, cornerRadius: 3, bodyColor: '#173a37' },
+      { offset: 0.014, length: 27, width: 12, cornerRadius: 3, bodyColor: '#1e3936' },
     ],
   },
 } as const satisfies Record<string, RailRoute>;
@@ -504,35 +504,86 @@ export interface RailPosition extends Point {
   readonly angle: number;
 }
 
-function pointOnTrack(points: RailRoute['stationPoints'], progress: number): RailPosition {
-  const segments = points.slice(1).map(([x, y], i) => {
-    const [startX, startY] = points[i]!;
-    const dx = x - startX;
-    const dy = y - startY;
-    return { startX, startY, dx, dy, length: Math.hypot(dx, dy) };
+type RailCurve = readonly [MapPair, MapPair, MapPair, MapPair];
+const RAIL_LENGTH_SAMPLES = 24;
+const railTracks = new WeakMap<RailRoute, ReturnType<typeof buildRailTrack>>();
+const railDistance = (a: MapPair, b: MapPair) => Math.hypot(b[0] - a[0], b[1] - a[1]);
+const railLerp = (a: MapPair, b: MapPair, t: number): MapPair =>
+  [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t];
+
+function sampleRail([start, controlA, controlB, end]: RailCurve, t: number): RailPosition {
+  const a = railLerp(start, controlA, t);
+  const b = railLerp(controlA, controlB, t);
+  const c = railLerp(controlB, end, t);
+  const before = railLerp(a, b, t);
+  const after = railLerp(b, c, t);
+  const [x, y] = railLerp(before, after, t);
+  return { x, y, angle: Math.atan2(after[1] - before[1], after[0] - before[0]) };
+}
+
+function buildRailTrack({ stationPoints, tram }: RailRoute) {
+  const stations = tram ? stationPoints : stationPoints.slice(0, -1);
+  // Adjacent Béziers share each station tangent, including the loop seam. Cap handles by the
+  // shorter neighboring leg so the curve stays close to the original transit corridor.
+  const handles = stations.map(([x, y], i) => {
+    const here = stations[i]!;
+    const before = stations[i - 1] ?? (tram ? here : stations.at(-1)!);
+    const after = stations[i + 1] ?? (tram ? here : stations[0]!);
+    const incoming = railDistance(before, here);
+    const outgoing = railDistance(here, after);
+    const dx = (x - before[0]) / (incoming || 1) + (after[0] - x) / (outgoing || 1);
+    const dy = (y - before[1]) / (incoming || 1) + (after[1] - y) / (outgoing || 1);
+    const reach = Math.min(incoming || outgoing, outgoing || incoming) / 3 / (Math.hypot(dx, dy) || 1);
+    return { in: [x - dx * reach, y - dy * reach] as MapPair, out: [x + dx * reach, y + dy * reach] as MapPair };
   });
-  const totalLength = segments.reduce((sum, segment) => sum + segment.length, 0);
-  let distance = ((progress % 1) + 1) % 1 * totalLength;
-  for (const segment of segments) {
-    if (distance <= segment.length || segment === segments.at(-1)) {
-      const ratio = segment.length > 0 ? distance / segment.length : 0;
-      return {
-        x: segment.startX + segment.dx * ratio,
-        y: segment.startY + segment.dy * ratio,
-        angle: Math.atan2(segment.dy, segment.dx),
-      };
+  let length = 0;
+  const segments = stationPoints.slice(1).map((end, i) => {
+    const start = stationPoints[i]!;
+    const curve: RailCurve = [start, handles[i]!.out, handles[(i + 1) % stations.length]!.in, end];
+    const distances = [0];
+    let previous = start;
+    for (let step = 1; step <= RAIL_LENGTH_SAMPLES; step++) {
+      const { x, y } = sampleRail(curve, step / RAIL_LENGTH_SAMPLES);
+      const point: MapPair = [x, y];
+      distances.push(distances.at(-1)! + railDistance(previous, point));
+      previous = point;
     }
-    distance -= segment.length;
+    const offset = length;
+    const segmentLength = distances.at(-1)!;
+    length += segmentLength;
+    return { curve, distances, offset, length: segmentLength };
+  });
+  return { stations, segments, length };
+}
+
+export function getRailTrack(route: RailRoute) {
+  let track = railTracks.get(route);
+  if (!track) {
+    track = buildRailTrack(route);
+    railTracks.set(route, track);
   }
-  return { x: points[0][0], y: points[0][1], angle: 0 };
+  return track;
 }
 
 export function getTrainPositions(
   route: RailRoute, elapsedSeconds: number, scenario: ScenarioKey = 'twilight_ring',
 ): readonly RailPosition[] {
+  const { segments, length } = getRailTrack(route);
   const progress = getTrainProgress(route, elapsedSeconds, scenario);
+  const station = progress * segments.length;
+  const index = Math.min(segments.length - 1, Math.floor(station));
+  const lead = segments[index]!;
+  // Preserve station dwell timing and measure carriage spacing along the curve.
+  const leadDistance = lead.offset + lead.length * (station - index);
   return route.cars.map(({ offset }) => {
-    const position = pointOnTrack(route.stationPoints, offset === 0 ? progress : Math.min(0.999, progress + offset));
+    const distance = leadDistance + (route.reverse ? offset : -offset) * length;
+    const alongTrack = route.tram ? Math.max(0, Math.min(length, distance)) : (distance + length) % length;
+    const segment = segments.find(part => alongTrack <= part.offset + part.length) ?? segments.at(-1)!;
+    const local = Math.min(segment.length, Math.max(0, alongTrack - segment.offset));
+    const step = Math.max(1, segment.distances.findIndex(distance => distance >= local));
+    const lower = segment.distances[step - 1]!;
+    const fraction = (local - lower) / (segment.distances[step]! - lower);
+    const position = sampleRail(segment.curve, (step - 1 + fraction) / RAIL_LENGTH_SAMPLES);
     return { ...position, angle: position.angle + (route.reverse ? Math.PI : 0) };
   });
 }

@@ -1,12 +1,15 @@
 import { useEffect, useRef, useState, type CSSProperties, type PointerEvent, type ReactNode } from 'react';
 import { ArrowRight, ArrowUpRight, BookOpen, BookText, CalendarDays, ChevronLeft, Disc3, Eye, EyeOff, House, Info, LocateFixed, Menu, Search, Sparkles, Users, Volume2, VolumeX } from 'lucide-react';
 import { Link } from 'react-router-dom';
-import { SAKIKO_CHIBI } from '../../data/assetsManifest';
 import { CHARACTER_ROSTER, type Character, type CharacterId } from '../../data/characters';
-import { isSleeping, type RoutineEntry, type SandboxWeather } from '../../data/sandboxData';
-import { asset, Chibi, Modal, Portrait } from '../../ui';
+import type { RoutineEntry, SandboxWeather } from '../../data/sandboxData';
+import { AnimatedChibi, asset, Modal, Portrait } from '../../ui';
 import { ROOMS, ROOM_IDS, formatMinute, type ObservationClockProps, type RoomId, type SandboxProps } from './model';
 import { ObservationClock } from './ObservationClock';
+import { CHIBI_REACTION_MS, resolveChibiPose, routineIsAsleep } from './chibiMotion';
+
+const ROOM_TICK_MS = 105;
+const REACTION_TICKS = Math.ceil(CHIBI_REACTION_MS / ROOM_TICK_MS);
 
 const HOTSPOTS = [
   { label: '唱片机', Icon: Disc3, to: null }, { label: '桌边日记', Icon: BookOpen, to: '/diary' },
@@ -37,33 +40,32 @@ function Cutaway({ room, residents, highlight, children }: { room: RoomId; resid
   </div>;
 }
 
-function RoomWalker({ character, routine, index, count, tick, sleeping, audio, pure, inspect }: {
+function RoomWalker({ character, routine, index, count, tick, sleeping, audio, pure }: {
   character: Character; routine: RoutineEntry; index: number; count: number; tick: number; sleeping: boolean;
-  audio: boolean; pure: boolean; inspect: () => void;
+  audio: boolean; pure: boolean;
 }) {
-  const [pat, setPat] = useState(-100);
+  const [pat, setPat] = useState({ at: -REACTION_TICKS, pausedTicks: -REACTION_TICKS });
   const [custom, setCustom] = useState<number | null>(null);
   const drag = useRef<{ origin: number; width: number; left: number; moved: boolean } | null>(null);
   const ignoreClick = useRef(false);
-  const inspectTimer = useRef<number | undefined>(undefined);
-  useEffect(() => () => window.clearTimeout(inspectTimer.current), []);
   const stride = 72 / Math.max(1, count - 1);
   const home = count === 1 ? 50 : 14 + index * stride;
   // Each resident has a small walk zone. Adjacent zones stay at least ten percentage points apart.
-  const range = Math.min(5, (stride - 10) / 2);
+  const range = Math.max(0, Math.min(5, (stride - 10) / 2));
   const left = Math.max(14, home - range);
   const right = Math.min(86, home + range);
   const constrain = (x: number) => Math.min(right, Math.max(left, x));
-  const cycle = (tick + index * 19) % (159 + index * 9);
-  const walking = !sleeping && (cycle < 52 || (cycle >= 78 && cycle < 130)) && !drag.current;
+  const happy = tick - pat.at < REACTION_TICKS;
+  const activeTick = tick - pat.pausedTicks - Math.min(tick - pat.at, REACTION_TICKS) + index * 19;
+  const cycleLength = 159 + index * 9;
+  const cycle = activeTick % cycleLength;
+  const walking = !sleeping && !happy && (cycle < 52 || (cycle >= 78 && cycle < 130)) && !drag.current;
   const progress = cycle < 52 ? cycle / 52 : cycle < 78 ? 1 : cycle < 130 ? (130 - cycle) / 52 : 0;
   const x = constrain((custom ?? home) + (sleeping || drag.current ? 0 : (index % 2 === 0 ? 1 : -1) * progress * range));
-  const resting = sleeping || (!walking && cycle >= 52 && cycle < 78);
-  const happy = tick - pat < 16;
-  const pose = happy ? 'bow' : sleeping ? 'sleep' : audio ? 'audio' : walking ? 'walk' : 'idle';
-  const frames = SAKIKO_CHIBI.sequences[pose];
-  const frame = character.id === 'sakiko' ? frames[(happy ? tick - pat : tick) % frames.length]?.path : undefined;
-  const say = happy || (!sleeping && (tick + index * 61) % 291 < 34);
+  const pause = cycle >= 52 && cycle < 78;
+  const nap = pause && (Math.floor(activeTick / cycleLength) + index) % 5 === 4;
+  const pose = resolveChibiPose(character.id, { context: routine.room, asleep: sleeping || nap, walking, audio,
+    action: cycle >= 130 || (character.id === 'sakiko' && pause && /琴|谱/.test(routine.act)), tapped: happy });
   const floorDepth = 16 + index % 3 * 2;
   const walkingLeft = (cycle >= 78 && cycle < 130) !== (index % 2 === 1);
 
@@ -88,25 +90,23 @@ function RoomWalker({ character, routine, index, count, tick, sleeping, audio, p
     if (event.currentTarget.hasPointerCapture(event.pointerId)) event.currentTarget.releasePointerCapture(event.pointerId);
   }
 
-  return <button type="button" className="sb-walker" title={character.nameZh} aria-label={'观察' + character.nameZh}
+  return <button type="button" className="sb-walker" title={character.nameZh} aria-label={'与' + character.nameZh + '互动'}
     tabIndex={pure ? -1 : 0}
     style={{ left: x + '%', bottom: floorDepth + '%', zIndex: 45 - floorDepth } as CSSProperties}
     onPointerDown={startDrag} onPointerMove={moveDrag} onPointerUp={endDrag} onPointerCancel={() => { drag.current = null; }}
     onClick={event => {
       if (pure || event.detail !== 0 && ignoreClick.current) return;
-      setPat(tick);
-      window.clearTimeout(inspectTimer.current);
-      inspectTimer.current = window.setTimeout(inspect, event.detail === 0 ? 0 : 150);
+      setPat(previous => ({ at: tick, pausedTicks: previous.pausedTicks + Math.min(tick - previous.at, REACTION_TICKS) }));
     }}>
     <i className="sb-walker-shadow" aria-hidden="true"/>
-    <span className="sb-walker-pose" data-bounce={walking} data-rest={resting} data-hop={happy}>
+    <span className="sb-walker-pose" data-hop={happy}>
       <span className="sb-walker-face" data-flipped={walking && (character.id === 'sakiko' && pose === 'walk' ? !walkingLeft : walkingLeft)}>
-        <Chibi character={character} frame={frame} />
+        <AnimatedChibi character={character} pose={pose} tappedAt={happy ? pat.at : undefined}/>
       </span>
     </span>
-    {sleeping ? <span className="sb-zzz" aria-hidden="true">Zzz</span> : null}
-    {say ? <span className="sb-walker-quote" aria-hidden="true">{routine.quote || character.sandbox.quote}</span> : null}
-    {happy ? <Sparkles className="sb-pat-stars" size={26} aria-hidden="true" /> : null}
+    {pose === 'sleep' ? <span className="sb-zzz" aria-hidden="true">Zzz</span> : null}
+    {happy ? <><span className="sb-walker-quote" aria-hidden="true">{routine.quote || character.sandbox.quote}</span>
+      <Sparkles key={pat.at} className="sb-pat-stars" size={26} aria-hidden="true" /></> : null}
   </button>;
 }
 
@@ -127,7 +127,7 @@ export function BaseDioramaView({ room, enterRoom, openMap, observation, clockMo
   const [tick, setTick] = useState(0);
   const paneTitle = pane === 'info' ? '设施信息' : pane === 'rooms' ? '据点总览' : '实况分布';
   useEffect(() => {
-    const timer = window.setInterval(() => setTick(value => value + 1), 105);
+    const timer = window.setInterval(() => setTick(value => value + 1), ROOM_TICK_MS);
     return () => window.clearInterval(timer);
   }, []);
   useEffect(() => {
@@ -196,8 +196,7 @@ export function BaseDioramaView({ room, enterRoom, openMap, observation, clockMo
               aria-pressed={audioPlaying}>{decoration}</button>;
       }) : null}
       {residents.map(({ character, routine }, index) => <RoomWalker key={character.id} character={character} index={index} count={residents.length}
-        tick={tick} audio={audioPlaying} pure={pure} routine={routine} sleeping={isSleeping(routine.act, observation.scenario)}
-        inspect={() => onInspect(character, routine)}/>)}
+        tick={tick} audio={audioPlaying} pure={pure} routine={routine} sleeping={routineIsAsleep(routine.act, observation.minute)}/>)}
     </Cutaway>
 
     {!pure ? <>

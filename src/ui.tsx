@@ -5,6 +5,11 @@ import type { Character, Costume } from './data/characters'
 import { CHARACTERS } from './data/characters'
 import { getCharacterBonds, getRoutineAnchors, getSandboxClock, type RoutineEntry } from './data/sandboxData'
 import { useClock } from './time'
+import { CHIBI_POSES, chibiMotionFrames, frameForMotion, resolveChibiPose, useChibiClock, type ChibiAction, type ChibiPose } from './views/sandbox/chibiMotion'
+
+declare const __CHIBI_ACTION_ASSETS__: readonly string[]
+const chibiActions = new Set(__CHIBI_ACTION_ASSETS__)
+const decodedSprites = new Map<string, Promise<boolean>>()
 
 export function asset(path: string) {
   return import.meta.env.BASE_URL + path.replace(/^\/+/, '')
@@ -36,11 +41,60 @@ export function Chibi({ character, className, frame }: { character: Character; c
   const classes = `chibi ${className ?? ''}`
   if (!active) return <span className={classes + ' chibi-fallback'} style={characterStyle(character)}>{character.nameZh.slice(-2)}</span>
   const avatar = active === character.assets.avatar.path
-  const framing = avatar ? 'avatar' : active === frame ? frame.split('/').at(-1)?.split('-')[0] : character.id === 'sakiko' ? 'sakiko' : undefined
+  const framing = avatar ? 'avatar' : character.id !== 'sakiko' ? undefined
+    : active === frame && frame.includes('sakiko-frames/') ? frame.split('/').at(-1)?.split('-')[0] : 'sakiko'
   return <span className={classes} data-framing={framing}>
     <img className="chibi-image" src={asset(active)} alt="" draggable={false}
       onError={() => setFailed(previous => new Set(previous).add(active))} />
   </span>
+}
+
+function preloadSprite(path: string) {
+  let pending = decodedSprites.get(path)
+  if (!pending) {
+    const image = new Image()
+    image.src = asset(path)
+    pending = image.decode().then(() => true, () => false)
+    decodedSprites.set(path, pending)
+  }
+  return pending
+}
+
+export function AnimatedChibi({ character, pose, tappedAt, className }: {
+  character: Character; pose: ChibiPose; tappedAt?: number; className?: string
+}) {
+  const tick = useChibiClock()
+  const state = useRef({ pose, tappedAt, start: performance.now() })
+  if (state.current.pose !== pose || state.current.tappedAt !== tappedAt) state.current = { pose, tappedAt, start: performance.now() }
+  const frame = frameForMotion(character.id, pose, Math.max(0, tick - state.current.start))
+  const [ready, setReady] = useState<Set<string>>(() => new Set())
+  const rosterId = character.id
+  useEffect(() => {
+    let active = true
+    for (const path of chibiMotionFrames(rosterId)) {
+      if (rosterId !== 'sakiko' && !chibiActions.has(path.split('/').at(-1)!)) continue
+      void preloadSprite(path).then(success => {
+        if (active && success) setReady(previous => new Set(previous).add(path))
+      })
+    }
+    return () => { active = false }
+  }, [rosterId])
+  return <span className={`chibi-motion ${className ?? ''}`} data-pose={pose}>
+    <Chibi character={character} frame={ready.has(frame) ? frame : undefined}/>
+  </span>
+}
+
+function ChibiPosePreview({ character }: { character: Character }) {
+  const [action, setAction] = useState<ChibiAction>('stand')
+  const pose = resolveChibiPose(character.id, { context: 'preview', asleep: action === 'sleep', walking: action === 'walk', action: action === 'action' })
+  return <div className="chibi-pose-preview" aria-label="Q 版动作预览">
+    <div className="chibi-preview-stage"><AnimatedChibi character={character} pose={pose}/>
+      {pose === 'sleep' && <span className="sb-zzz" aria-hidden="true">Zzz</span>}</div>
+    <div className="chibi-pose-switch" role="group" aria-label="切换预览动作">
+      {(Object.entries(CHIBI_POSES) as [ChibiAction, string][]).map(([key, label]) =>
+        <button type="button" key={key} aria-pressed={key === action} onClick={() => setAction(key)}>{label}</button>)}
+    </div>
+  </div>
 }
 
 export function Modal({ title, className = '', onClose, children }: {
@@ -100,6 +154,7 @@ export function CharacterDrawer({ character, routine, onClose, onInspect }: {
           <div><dt>当前位置</dt><dd>{schedule.loc}</dd></div>
           <div><dt>当前行动</dt><dd>{schedule.act}</dd></div>
         </dl>
+        <ChibiPosePreview character={character} />
         <div className="bond-pills" aria-label="角色羁绊">
           {getCharacterBonds(character.id).map(bond => {
             const partner = CHARACTERS[bond.from === character.id ? bond.to : bond.from]
