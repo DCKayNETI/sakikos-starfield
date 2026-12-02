@@ -1,4 +1,4 @@
-name: Deploy Quartz site to GitHub Pages
+name: Deploy Starfield to GitHub Pages
 
 on:
   push:
@@ -34,56 +34,43 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 22
-      - name: Install Dependencies
+          cache: npm
+      - name: Install dependencies
         run: npm ci
-      - name: Build Quartz
-        run: npx quartz build
+      - name: Build Vite application
+        env:
+          VITE_BASE_PATH: /sakikos-starfield/
+        run: npm run build
+      - name: Type-check application
+        run: npx tsc --noEmit
       - name: Stamp build version (live-update support)
         run: |
-          SHORT_SHA="${GITHUB_SHA:0:10}"
-          printf '{"sha":"%s","builtAt":"%s"}\n' "$SHORT_SHA" "$(date -u +%FT%TZ)" > public/static/version.json
-          find public -name '*.html' -exec sed -i "s/BUILD_SHA_PLACEHOLDER/$SHORT_SHA/g" {} +
-          echo "build-sha=$SHORT_SHA" >> "$GITHUB_OUTPUT"
-      - name: Sanitize search index for time-gating (strip pending slice text)
+          BUILD_SHA="$(git rev-parse HEAD)"
+          SHORT_SHA="${BUILD_SHA:0:10}"
+          printf '{"sha":"%s","builtAt":"%s"}\n' "$SHORT_SHA" "$(date -u +%FT%TZ)" > dist/static/version.json
+          find dist -name '*.html' -exec sed -i "s/BUILD_SHA_PLACEHOLDER/$SHORT_SHA/g" {} +
+      - name: Verify search index time-gate sanitization
         run: |
           python3 - << 'PYEOF'
-          import json, os
-          p = "public/static/contentIndex.json"
-          if not os.path.exists(p):
-              raise SystemExit(0)
-          with open(p, encoding="utf-8") as f:
-              data = json.load(f)
+          import json
+          from pathlib import Path
+          raw = Path("dist/static/contentIndex.json").read_text(encoding="utf-8")
+          data = json.loads(raw)
           MARK = "🔒 星轨观测锁定"
-          TEASER = "🔒 后续世界线已封存，随东京时间逐日解锁。"
-          # contentIndex.tsx 的正文字段名是 content；此处曾误写 "text" 导致截断从未生效
           FIELD = "content"
-          def trim(txt):
-              i = txt.find(MARK)
-              if i == -1:
-                  return txt, False
-              return txt[:i] + TEASER, True
-          # 回归自检：字段名或截断逻辑再退化成 no-op 时，构建必须在这里失败
-          probe = "visible prefix " + MARK + " badge · 将于 01-01 00:00 JST 抵达成像点 SECRET-FUTURE-BODY-9f2a"
-          cleaned, hit = trim(probe)
-          assert hit and "SECRET-FUTURE-BODY-9f2a" not in cleaned, "sanitize self-test failed"
-          changed = 0
+          assert isinstance(data, dict) and data, "Search index is missing or empty"
           for slug, entry in data.items():
-              if isinstance(entry.get(FIELD), str):
-                  entry[FIELD], hit = trim(entry[FIELD])
-                  changed += hit
-          with open(p, "w", encoding="utf-8") as f:
-              json.dump(data, f, ensure_ascii=False, separators=(",", ":"))
-          for slug, entry in data.items():
+              assert isinstance(entry.get(FIELD), str), f"Search content missing in {slug}"
               assert MARK not in (entry.get(FIELD) or ""), f"time-gate leak survived in {slug}"
-          print(f"time-gate: trimmed {changed} page(s); post-check clean")
+          assert MARK not in json.dumps(data, ensure_ascii=False), "time-gate marker leaked into search metadata"
+          print(f"time-gate: {len(data)} page(s); post-check clean")
           PYEOF
       - name: Export runtime snapshot (STARFIELD_FLESH_CONTRACT_V1)
-        run: |
-          python3 scripts/export_runtime.py --content-dir content --out-dir public/static/runtime
+        run: python3 scripts/export_runtime.py --content-dir content --out-dir dist/static/runtime
       - name: Upload artifact
         uses: actions/upload-pages-artifact@v3
         with:
-          path: public
+          path: dist
 
   deploy:
     needs: build

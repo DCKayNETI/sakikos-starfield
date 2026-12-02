@@ -1,0 +1,36 @@
+<!doctype html>
+<html lang="zh-Hans">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="build-sha" content="BUILD_SHA_PLACEHOLDER">
+    <meta name="theme-color" content="#070a14" />
+    <meta name="description" content="乐团世界书 · 东京星轨据点、日记与编年史" />
+    <title>sakiko's starfield · 乐团世界书</title>
+    <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='12' fill='%23070a14'/%3E%3Cpath fill='%23d6b267' d='M32 5l6 21 21 6-21 6-6 21-6-21-21-6 21-6z'/%3E%3C/svg%3E" />
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link href="https://fonts.googleapis.com/css2?family=Cinzel:wght@400;600;700&amp;family=Cormorant+Garamond:ital,wght@0,400;0,500;0,600;0,700;1,500&amp;family=JetBrains+Mono:wght@400;500;600&amp;family=Noto+Sans+SC:wght@400;500;600;700&amp;family=Noto+Serif+SC:wght@400;500;600;700&amp;display=swap" rel="stylesheet" />
+    <link href="https://cdn.jsdelivr.net/npm/katex@0.16.22/dist/katex.min.css" rel="stylesheet" crossorigin />
+    <script>
+      try {
+        if (localStorage.getItem('starfield:theme') === 'light') document.documentElement.dataset.theme = 'light'
+      } catch {}
+      const base = '%BASE_URL%'
+      const path = location.pathname
+      const deep = path.startsWith(base) ? path.slice(base.length) : ''
+      const isEntry = !deep || deep === 'index.html' || deep === '404.html'
+      const query = new URLSearchParams(location.search)
+      if (!location.hash.startsWith('#/') && (deep === 'map' || deep === 'map/' || (isEntry && query.get('view') === 'map'))) {
+        query.set('view', 'map')
+        history.replaceState(history.state, '', base + '#/?' + query)
+      } else if (!isEntry || (path !== base && !path.startsWith(base))) {
+        history.replaceState(history.state, '', base + (location.hash.startsWith('#/') ? location.hash : '#/' + deep + location.search))
+      }
+    </script>
+  </head>
+  <body>
+    <div id="root"></div>
+    <script type="module" src="/src/main.tsx"></script>
+  </body>
+</html>
